@@ -428,6 +428,63 @@ function Invoke-Registry {
     }
 }
 
+function Invoke-Team {
+    # Parse: team add <name> [--role <role>] | team list | team get <name>
+    $teamSubCmd = if ($SubArgs.Count -gt 0) { $SubArgs[0] } else { '' }
+    # [array] cast is load-bearing: without it, a single-element range slice
+    # like $SubArgs[1..1] returned from an `if` expression inside a function
+    # unwraps to the scalar element (e.g. the string 'farah'), and later
+    # indexing into it (`$teamRest[0]`) yields the first character instead
+    # of the whole argument. Forcing the variable's type keeps it an array.
+    [array]$teamRest = if ($SubArgs.Count -gt 1) { $SubArgs[1..($SubArgs.Count-1)] } else { @() }
+
+    $teamScript = switch ($teamSubCmd) {
+        'add'  { Join-Path $ScriptsDir 'team-add.ps1' }
+        'list' { Join-Path $ScriptsDir 'team-list.ps1' }
+        'get'  { Join-Path $ScriptsDir 'team-get.ps1' }
+        default { $null }
+    }
+
+    if ($teamScript -and (Test-Path $teamScript)) {
+        # Split positional args from --flag/--flag=value pairs.
+        $teamSplat = @{}
+        [array]$positional = @()
+        $ti = 0
+        while ($ti -lt $teamRest.Count) {
+            if ($teamRest[$ti] -match '^--?(.+)$') {
+                $pname = $Matches[1]
+                if (($ti + 1) -lt $teamRest.Count -and $teamRest[$ti + 1] -notmatch '^--?') {
+                    $teamSplat[$pname] = $teamRest[$ti + 1]
+                    $ti += 2
+                } else {
+                    $teamSplat[$pname] = $true
+                    $ti++
+                }
+            } else {
+                $positional += $teamRest[$ti]
+                $ti++
+            }
+        }
+
+        if ($teamSubCmd -in @('add','get')) {
+            if ($positional.Count -ge 1) { $teamSplat['Name'] = $positional[0] }
+        }
+        # Accept a second positional as --role for `team add`, matching the
+        # `registry add <name> <source>` shape. --role still wins if both
+        # forms are supplied.
+        if ($teamSubCmd -eq 'add' -and $positional.Count -ge 2 -and -not $teamSplat.Contains('role') -and -not $teamSplat.Contains('Role')) {
+            $teamSplat['Role'] = $positional[1]
+        }
+
+        & $teamScript @teamSplat
+    } else {
+        Write-DotbotWarning "Usage: dotbot team [add|list|get] ..."
+        Write-DotbotCommand "  add   <name> [role] | add <name> [--role <role>]"
+        Write-DotbotCommand "  list"
+        Write-DotbotCommand "  get   <name>"
+    }
+}
+
 function Invoke-Install {
     $installSubCmd = ''
     $contentSplat = @{}
@@ -676,6 +733,7 @@ switch ($Command) {
     "init" { Invoke-Init }
     "workflow" { Invoke-Workflow }
     "registry" { Invoke-Registry }
+    "team"     { Invoke-Team }
     "install" { Invoke-Install }
     "run" { Invoke-Run }
     "tasks" { Invoke-Tasks }
